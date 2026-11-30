@@ -233,3 +233,31 @@ Objetivo: interface **profissional e impressionante**, no nível de produtos Saa
 - Antes de cada fase, apresente um plano curto e aguarde meu OK.
 - Diante de uma regra ambígua, **pergunte**. Nunca invente regra de negócio.
 - Mantenha `README.md` com instruções de instalação, execução e backup.
+
+## 7. Comandos e arquitetura (para o Claude Code)
+
+### Comandos
+
+- `npm run dev`: API (watch, `tsx`) + site (Vite) juntos. `npm run build`: core → api → web, nessa ordem.
+- `npm test`: Vitest dos 3 workspaces (`vitest.config.ts` usa `projects`). Um arquivo: `npx vitest run apps/api/test/quotes.test.ts`; um teste: acrescente `-t "trecho do nome"`. Só um workspace: `npx vitest run --project <nome>`.
+- Os testes da API usam o banco de **`TEST_DATABASE_URL`** (`.env` na raiz): `apps/api/test/global-setup.ts` aplica as migrations nele. Nunca aponte para o banco real.
+- `npm run test:e2e`: Playwright; faz o build de produção, aplica migrations e sobe a API na porta 3399 (o build já está incluso, demora). Um spec: `npx playwright test e2e/v1_1.spec.ts`. Demo: `npm run test:e2e:demo` (porta 3398, `EDICAO=demo`).
+- `npm run lint`, `npm run typecheck`, `npm run format:check`. Cobertura do core: `npm run test:core`.
+- Banco: `npm run db:migrate` (Prisma `migrate dev`, gera migration nova), `npm run db:generate`, `npm run db:seed`; demo local: `npm run db:demo -w @jat/api` (exige `EDICAO=demo`).
+- Instaladores: `scripts/gerar-instalador.ps1` gera os dois setups (`JAT-Quote-Setup` e, com `ISCC /DDemo`, `Quote-Demo-Setup`) em `instalador/saida`, a partir de `instalador/jat-quote.iss` (Inno Setup 6). A versão vem do `package.json` da raiz (mantenha `apps/api/package.json` igual: o `/api/health` lê dele).
+
+### Arquitetura
+
+- **`packages/core`**: regras de negócio puras (Spot, cubagem, tarifa aérea, FTL, ad valorem, condições, licença, textos de cotação, CSV, municípios IBGE embutidos em `src/data`). Usado pela API **e** pelo site; em dev os dois importam o código-fonte pela condição de exportação `@jat/source` (sem build do core).
+- **`apps/api`** (Fastify): `src/app.ts` monta tudo (`criarApp`, com opções `licenca` e `edicao`): hook de licença (423 `LICENCA_BLOQUEADA`), autenticação por cookie em `src/plugins/auth.ts`, rotas em `src/routes/*` e lógica de persistência em `src/lib/*` (Prisma 7, cliente gerado em `src/generated`). Em produção a mesma API serve o site já compilado. PDFs: HTML (`lib/pdf-templates.ts`) → Chromium do Playwright (`lib/pdf.ts`). Configurações do Admin ficam na tabela de settings (`lib/settings.ts`). CLIs: `seed-cli`, `seed-demo-cli`, `recuperar-acesso-cli`, `licenca-chave-cli`.
+- **`apps/web`** (React 19 + Vite): rotas em `src/router.tsx`, telas em `src/pages/*`, dados via TanStack Query (`src/lib/*`). `LicencaGate` (em `main.tsx`) envolve o router; `useEdicao()` decide marca JAT ou só Quote (demo).
+- **Edição demo** = mesmo código com `EDICAO=demo` (API) / arquivo `edicao-demo.txt` (scripts PowerShell) / `/DDemo` (Inno Setup). Ver §3.14.
+- Testes de integração da API: `criarAppTeste` em `apps/api/test/helpers.ts` (licença desligada); `test/licenca-teste.ts` tem a chave de teste.
+- Scripts do servidor Windows (`scripts/*.ps1`, compartilham `comum.ps1`): configurar, serviço (Agendador de Tarefas), backup/restaurar, atualizar, recuperar acesso.
+
+### Armadilhas conhecidas
+
+- Arquivos `.ps1` e `.iss` usam **CRLF + UTF-8 com BOM**; preserve ao editar. No PowerShell, nomes de variáveis não diferenciam maiúsculas (`$B` = `$b`).
+- Todo arquivo lido do disco em produção precisa entrar na lista de obrigatórios de `gerar-instalador.ps1` (§4).
+- Área de transferência no Windows vira `\r\n`: nos E2E compare com `/\r?\n/`.
+- Repositório **público** (GitHub `igorstkdev/jat-quote`): antes de cada push, confira que não vão `.env`, planilhas com dados reais nem a senha mestre.
